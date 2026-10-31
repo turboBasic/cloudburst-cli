@@ -24,7 +24,6 @@ type PreparedRun struct {
 	Run     provision.Run
 	Project string
 	Branch  string
-	SSHKey  string
 }
 
 type Service struct{}
@@ -51,7 +50,8 @@ func (Service) PrepareRun(request RunRequest) (PreparedRun, error) {
 	if err != nil {
 		return PreparedRun{}, err
 	}
-	return PreparedRun{Run: run, Project: request.Project, Branch: request.Branch, SSHKey: key}, nil
+	run.SSHKey = key
+	return PreparedRun{Run: run, Project: request.Project, Branch: request.Branch}, nil
 }
 
 func validProject(project string) bool {

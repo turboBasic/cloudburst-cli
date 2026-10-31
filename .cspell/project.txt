@@ -6,12 +6,14 @@ dotenv
 gofmt
 goimports
 golangci
+hetznercloud
 gomod
 Hetzner
 jactionlint
 Mise
 prek
 Pulumi
+actionutil
 taplo
 tfstate
 tfvars

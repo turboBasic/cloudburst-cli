@@ -35,6 +35,7 @@ type Run struct {
 	Size     string
 	Market   Market
 	Location string
+	SSHKey   string
 }
 
 func NewRun(provider Provider, profile Profile, location string) (Run, error) {
@@ -77,12 +78,16 @@ func (r Run) Tags() map[string]string {
 
 type VM struct {
 	ID      string
+	RunID   string
 	Address string
 	SSHUser string
 }
 
 type ProviderClient interface {
 	Create(context.Context, Run) (VM, error)
-	WaitSSH(context.Context, VM) error
 	Delete(context.Context, VM) error
+}
+
+type SSHReadinessChecker interface {
+	WaitSSH(context.Context, VM) error
 }
