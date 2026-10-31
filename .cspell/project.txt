@@ -15,5 +15,6 @@ Pulumi
 taplo
 tfstate
 tfvars
+xlarge
 zizmor
 zizmorcore
