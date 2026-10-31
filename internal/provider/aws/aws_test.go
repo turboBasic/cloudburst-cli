@@ -68,13 +68,18 @@ func TestCreateUsesUbuntuARM64AndSelectedAWSProfile(t *testing.T) {
 			} else if launch.InstanceMarketOptions != nil {
 				t.Fatalf("On-Demand profile has market options %#v", launch.InstanceMarketOptions)
 			}
+			taggedResources := make(map[types.ResourceType]bool)
 			for _, spec := range launch.TagSpecifications {
 				if spec.ResourceType != types.ResourceTypeInstance && spec.ResourceType != types.ResourceTypeVolume {
 					continue
 				}
+				taggedResources[spec.ResourceType] = true
 				if !reflect.DeepEqual(tagMap(spec.Tags), run.Tags()) {
 					t.Fatalf("%s tags = %v", spec.ResourceType, tagMap(spec.Tags))
 				}
+			}
+			if !taggedResources[types.ResourceTypeInstance] || !taggedResources[types.ResourceTypeVolume] {
+				t.Fatalf("instance and volume tags are incomplete: %v", taggedResources)
 			}
 			if !reflect.DeepEqual(tagMap(api.securityGroupInput.TagSpecifications[0].Tags), run.Tags()) || !reflect.DeepEqual(tagMap(api.keyInput.TagSpecifications[0].Tags), run.Tags()) {
 				t.Fatal("security group or key pair is missing run ownership tags")
