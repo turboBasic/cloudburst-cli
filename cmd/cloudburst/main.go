@@ -6,13 +6,31 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/turboBasic/cloudburst-cli/internal/app"
+	awsProvider "github.com/turboBasic/cloudburst-cli/internal/provider/aws"
+	hetProvider "github.com/turboBasic/cloudburst-cli/internal/provider/hetzner"
 	"github.com/turboBasic/cloudburst-cli/internal/provision"
 )
 
 func main() {
-	if err := newRootCommand(app.Service{}).Execute(); err != nil {
+	if err := newRootCommand(newService()).Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
+	}
+}
+
+func newService() app.Service {
+	return app.Service{
+		ProviderFactory: func(provider provision.Provider) (provision.ProviderClient, error) {
+			switch provider {
+			case provision.AWS:
+				return awsProvider.New(), nil
+			case provision.Hetzner:
+				return hetProvider.NewFromEnv()
+			default:
+				return nil, fmt.Errorf("unsupported provider %q", provider)
+			}
+		},
+		SSHChecker: app.CommandSSHChecker{},
 	}
 }
 
@@ -32,12 +50,13 @@ func newRootCommand(service app.Service) *cobra.Command {
 }
 
 type runFlags struct {
-	provider string
-	profile  string
-	project  string
-	branch   string
-	location string
-	sshKey   string
+	provider      string
+	profile       string
+	project       string
+	branch        string
+	location      string
+	sshKey        string
+	sshPrivateKey string
 }
 
 func newRunCommand(service app.Service) *cobra.Command {
@@ -47,18 +66,19 @@ func newRunCommand(service app.Service) *cobra.Command {
 		Short: "Provision an SSH-ready VM for a job",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			prepared, err := service.PrepareRun(app.RunRequest{
-				Provider:   provision.Provider(flags.provider),
-				Profile:    provision.Profile(flags.profile),
-				Project:    flags.project,
-				Branch:     flags.branch,
-				Location:   flags.location,
-				SSHKeyPath: flags.sshKey,
+			result, err := service.ProvisionRun(cmd.Context(), app.RunRequest{
+				Provider:          provision.Provider(flags.provider),
+				Profile:           provision.Profile(flags.profile),
+				Project:           flags.project,
+				Branch:            flags.branch,
+				Location:          flags.location,
+				SSHKeyPath:        flags.sshKey,
+				SSHPrivateKeyPath: flags.sshPrivateKey,
 			})
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Run %s validated; VM provisioning is not available yet.\n", prepared.Run.ID)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Run %s ready: ssh %s@%s\n", result.RunID, result.VM.SSHUser, result.VM.Address)
 			return err
 		},
 	}
@@ -68,5 +88,6 @@ func newRunCommand(service app.Service) *cobra.Command {
 	command.Flags().StringVar(&flags.branch, "branch", "", "Git branch to run")
 	command.Flags().StringVar(&flags.location, "location", "", "Provider region or location")
 	command.Flags().StringVar(&flags.sshKey, "ssh-key", "", "Path to your public SSH key")
+	command.Flags().StringVar(&flags.sshPrivateKey, "ssh-private-key", "", "Path to the private key paired with --ssh-key (defaults to the .pub sibling)")
 	return command
 }

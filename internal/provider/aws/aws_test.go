@@ -55,7 +55,7 @@ func TestCreateUsesUbuntuARM64AndSelectedAWSProfile(t *testing.T) {
 				t.Fatalf("key input = %#v", api.keyInput)
 			}
 			launch := api.launchInput
-			if *launch.ImageId != "ami-ubuntu-arm64" || launch.InstanceType != types.InstanceType("m9g.4xlarge") || *launch.MinCount != 1 || *launch.MaxCount != 1 || *launch.KeyName != resourceName(run.ID, "key") {
+			if *launch.ImageId != "ami-ubuntu-arm64" || launch.InstanceType != types.InstanceType("m9g.4xlarge") || *launch.MinCount != 1 || *launch.MaxCount != 1 || *launch.KeyName != resourceName(run.ID, "key") || launch.UserData != nil {
 				t.Fatalf("launch image/type/count/key = %s / %s / %d,%d / %s", *launch.ImageId, launch.InstanceType, *launch.MinCount, *launch.MaxCount, *launch.KeyName)
 			}
 			if len(launch.NetworkInterfaces) != 1 || !*launch.NetworkInterfaces[0].AssociatePublicIpAddress || *launch.NetworkInterfaces[0].SubnetId != "subnet-a" || !reflect.DeepEqual(launch.NetworkInterfaces[0].Groups, []string{"sg-cloudburst"}) {

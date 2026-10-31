@@ -1,23 +1,26 @@
 package app
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/turboBasic/cloudburst-cli/internal/provision"
 )
 
 type RunRequest struct {
-	Provider   provision.Provider
-	Profile    provision.Profile
-	Project    string
-	Branch     string
-	Location   string
-	SSHKeyPath string
+	Provider          provision.Provider
+	Profile           provision.Profile
+	Project           string
+	Branch            string
+	Location          string
+	SSHKeyPath        string
+	SSHPrivateKeyPath string
 }
 
 type PreparedRun struct {
@@ -26,7 +29,10 @@ type PreparedRun struct {
 	Branch  string
 }
 
-type Service struct{}
+type Service struct {
+	ProviderFactory func(provision.Provider) (provision.ProviderClient, error)
+	SSHChecker      provision.SSHReadinessChecker
+}
 
 func (Service) PrepareRun(request RunRequest) (PreparedRun, error) {
 	if !validProject(request.Project) {
@@ -52,6 +58,53 @@ func (Service) PrepareRun(request RunRequest) (PreparedRun, error) {
 	}
 	run.SSHKey = key
 	return PreparedRun{Run: run, Project: request.Project, Branch: request.Branch}, nil
+}
+
+type RunResult struct {
+	RunID string
+	VM    provision.VM
+}
+
+// ProvisionRun creates a VM and returns only after the caller's key authenticates over SSH.
+func (s Service) ProvisionRun(ctx context.Context, request RunRequest) (RunResult, error) {
+	prepared, err := s.PrepareRun(request)
+	if err != nil {
+		return RunResult{}, err
+	}
+	privateKeyPath := request.SSHPrivateKeyPath
+	if privateKeyPath == "" {
+		if !strings.HasSuffix(request.SSHKeyPath, ".pub") {
+			return RunResult{}, errors.New("--ssh-private-key is required when --ssh-key does not end in .pub")
+		}
+		privateKeyPath = strings.TrimSuffix(request.SSHKeyPath, ".pub")
+	}
+	privateKey, err := os.Stat(privateKeyPath)
+	if err != nil {
+		return RunResult{}, fmt.Errorf("read private SSH key path: %w", err)
+	}
+	if !privateKey.Mode().IsRegular() {
+		return RunResult{}, errors.New("private SSH key path must be a regular file")
+	}
+	if s.ProviderFactory == nil {
+		return RunResult{}, errors.New("provider factory is not configured")
+	}
+	if s.SSHChecker == nil {
+		return RunResult{}, errors.New("SSH readiness checker is not configured")
+	}
+	provider, err := s.ProviderFactory(prepared.Run.Provider)
+	if err != nil {
+		return RunResult{}, fmt.Errorf("initialize %s provider: %w", prepared.Run.Provider, err)
+	}
+	vm, err := provider.Create(ctx, prepared.Run)
+	if err != nil {
+		return RunResult{}, fmt.Errorf("provision VM: %w", err)
+	}
+	if err := s.SSHChecker.WaitSSH(ctx, vm, privateKeyPath); err != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
+		return RunResult{}, errors.Join(fmt.Errorf("wait for SSH readiness: %w", err), provider.Delete(cleanupCtx, vm))
+	}
+	return RunResult{RunID: prepared.Run.ID, VM: vm}, nil
 }
 
 func validProject(project string) bool {

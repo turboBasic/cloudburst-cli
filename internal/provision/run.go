@@ -90,5 +90,5 @@ type ProviderClient interface {
 }
 
 type SSHReadinessChecker interface {
-	WaitSSH(context.Context, VM) error
+	WaitSSH(context.Context, VM, string) error
 }
