@@ -29,7 +29,14 @@ func TestCommandSSHCheckerUsesPrivateKeyAndSSHEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	arguments := string(args)
-	if !strings.Contains(arguments, "-i\n"+privateKeyPath+"\n") || !strings.Contains(arguments, "ubuntu@198.51.100.20\ntrue\n") {
+	if !strings.Contains(arguments, "-i\n"+privateKeyPath+"\n") || !strings.Contains(arguments, "UserKnownHostsFile=") || !strings.Contains(arguments, "ubuntu@198.51.100.20\ntrue\n") {
 		t.Fatalf("ssh arguments = %q", arguments)
+	}
+	for _, argument := range strings.Split(arguments, "\n") {
+		if strings.HasPrefix(argument, "UserKnownHostsFile=") {
+			if _, err := os.Stat(strings.TrimPrefix(argument, "UserKnownHostsFile=")); !os.IsNotExist(err) {
+				t.Fatalf("temporary known-hosts file was not removed: %v", err)
+			}
+		}
 	}
 }

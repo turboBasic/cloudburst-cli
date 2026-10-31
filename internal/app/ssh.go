@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"time"
 
@@ -16,6 +17,16 @@ func (CommandSSHChecker) WaitSSH(ctx context.Context, vm provision.VM, privateKe
 	if _, err := exec.LookPath("ssh"); err != nil {
 		return fmt.Errorf("find ssh executable: %w", err)
 	}
+	knownHosts, err := os.CreateTemp("", "cloudburst-known-hosts-*")
+	if err != nil {
+		return fmt.Errorf("create temporary SSH host-key file: %w", err)
+	}
+	knownHostsPath := knownHosts.Name()
+	if err := knownHosts.Close(); err != nil {
+		_ = os.Remove(knownHostsPath)
+		return fmt.Errorf("close temporary SSH host-key file: %w", err)
+	}
+	defer func() { _ = os.Remove(knownHostsPath) }()
 	deadline, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	for {
@@ -23,6 +34,7 @@ func (CommandSSHChecker) WaitSSH(ctx context.Context, vm provision.VM, privateKe
 			"-i", privateKeyPath,
 			"-o", "BatchMode=yes",
 			"-o", "StrictHostKeyChecking=accept-new",
+			"-o", "UserKnownHostsFile="+knownHostsPath,
 			"-o", "ConnectTimeout=5",
 			vm.SSHUser+"@"+vm.Address,
 			"true",
