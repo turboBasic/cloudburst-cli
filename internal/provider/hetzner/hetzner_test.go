@@ -38,32 +38,22 @@ func TestCreateConfiguresCPX62SSHServer(t *testing.T) {
 	if len(api.serverOptions.Firewalls) != 1 || api.serverOptions.Firewalls[0].Firewall.ID != 43 || api.serverOptions.UserData != "" {
 		t.Fatalf("firewall/user data = %#v / %q", api.serverOptions.Firewalls, api.serverOptions.UserData)
 	}
-	if !reflect.DeepEqual(api.serverOptions.Labels, run.Tags()) || !reflect.DeepEqual(api.firewallOptions.Labels, run.Tags()) {
-		t.Fatalf("server/firewall labels = %v / %v", api.serverOptions.Labels, api.firewallOptions.Labels)
-	}
-	if len(api.firewallOptions.Rules) != 1 {
-		t.Fatalf("firewall rules = %#v", api.firewallOptions.Rules)
-	}
-	rule := api.firewallOptions.Rules[0]
-	if rule.Direction != hcloud.FirewallRuleDirectionIn || rule.Protocol != hcloud.FirewallRuleProtocolTCP || rule.Port == nil || *rule.Port != "22" {
-		t.Fatalf("SSH firewall rule = %#v", rule)
-	}
-	if len(rule.SourceIPs) != 2 || rule.SourceIPs[0].String() != "0.0.0.0/0" || rule.SourceIPs[1].String() != "::/0" {
-		t.Fatalf("SSH source IPs = %#v", rule.SourceIPs)
+	if !reflect.DeepEqual(api.serverOptions.Labels, run.Tags()) || api.firewallName != cloudburstFirewallName {
+		t.Fatalf("server labels/firewall = %v / %q", api.serverOptions.Labels, api.firewallName)
 	}
 	if api.sshKeyOptions.PublicKey != run.SSHKey || api.sshKeyOptions.Name != "cloudburst-"+run.ID {
 		t.Fatalf("registered SSH key = %#v", api.sshKeyOptions)
 	}
 }
 
-func TestCreateDeletesFirewallWhenServerCreationFails(t *testing.T) {
+func TestCreateCleansServerWhenServerCreationFails(t *testing.T) {
 	api := &fakeAPI{createServer: &hcloud.Server{ID: 44}, createServerErr: errors.New("server create failed")}
 	run := newRun(t)
 	if _, err := newAdapter(api).Create(context.Background(), run); !errors.Is(err, api.createServerErr) {
 		t.Fatalf("Create() error = %v, want server create error", err)
 	}
-	if api.deletedFirewallID != 43 || api.deletedServerID != 44 {
-		t.Fatalf("cleanup deleted server=%d firewall=%d", api.deletedServerID, api.deletedFirewallID)
+	if api.deletedServerID != 44 || api.deletedFirewallID != 0 {
+		t.Fatalf("cleanup deleted server=%d shared firewall=%d", api.deletedServerID, api.deletedFirewallID)
 	}
 }
 
@@ -74,18 +64,17 @@ func TestNewFromEnvRequiresToken(t *testing.T) {
 	}
 }
 
-func TestDeleteRemovesServerAndOwnedFirewall(t *testing.T) {
+func TestDeleteRemovesServerAndKeepsSharedFirewall(t *testing.T) {
 	run := newRun(t)
 	api := &fakeAPI{
-		firewall: &hcloud.Firewall{ID: 43, Name: "cloudburst-" + run.ID, Labels: run.Tags()},
-		server:   &hcloud.Server{ID: 44, Labels: run.Tags()},
+		server: &hcloud.Server{ID: 44, Labels: run.Tags()},
 	}
 	vm := provision.VM{ID: "44", RunID: run.ID}
 	if err := newAdapter(api).Delete(context.Background(), vm); err != nil {
 		t.Fatal(err)
 	}
-	if api.deletedServerID != 44 || api.deletedFirewallID != 43 {
-		t.Fatalf("deleted server=%d firewall=%d", api.deletedServerID, api.deletedFirewallID)
+	if api.deletedServerID != 44 || api.deletedFirewallID != 0 {
+		t.Fatalf("deleted server=%d shared firewall=%d", api.deletedServerID, api.deletedFirewallID)
 	}
 }
 
@@ -113,7 +102,6 @@ func newRun(t *testing.T) provision.Run {
 
 type fakeAPI struct {
 	serverOptions     hcloud.ServerCreateOpts
-	firewallOptions   hcloud.FirewallCreateOpts
 	sshKeyOptions     hcloud.SSHKeyCreateOpts
 	serverTypeName    string
 	locationName      string
@@ -123,6 +111,7 @@ type fakeAPI struct {
 	createServer      *hcloud.Server
 	deletedServerID   int64
 	deletedFirewallID int64
+	firewallName      string
 	firewall          *hcloud.Firewall
 	server            *hcloud.Server
 }
@@ -152,19 +141,12 @@ func (f *fakeAPI) CreateSSHKey(_ context.Context, options hcloud.SSHKeyCreateOpt
 	return &hcloud.SSHKey{ID: 42, Name: options.Name, PublicKey: options.PublicKey}, nil
 }
 
-func (f *fakeAPI) CreateFirewall(_ context.Context, options hcloud.FirewallCreateOpts) (*hcloud.Firewall, error) {
-	f.firewallOptions = options
-	f.firewall = &hcloud.Firewall{ID: 43, Name: options.Name, Labels: options.Labels}
+func (f *fakeAPI) GetFirewall(_ context.Context, name string) (*hcloud.Firewall, error) {
+	f.firewallName = name
+	if f.firewall == nil {
+		f.firewall = &hcloud.Firewall{ID: 43, Name: name, Labels: map[string]string{"project": "cloudburst", "managed_by": "terraform"}}
+	}
 	return f.firewall, nil
-}
-
-func (f *fakeAPI) GetFirewall(context.Context, string) (*hcloud.Firewall, error) {
-	return f.firewall, nil
-}
-
-func (f *fakeAPI) DeleteFirewall(_ context.Context, id int64) error {
-	f.deletedFirewallID = id
-	return nil
 }
 
 func (f *fakeAPI) CreateServer(_ context.Context, options hcloud.ServerCreateOpts) (*hcloud.Server, error) {

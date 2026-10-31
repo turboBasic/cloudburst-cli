@@ -41,15 +41,8 @@ func TestCreateUsesUbuntuARM64AndSelectedAWSProfile(t *testing.T) {
 			if factory.region != "eu-central-1" || ssm.parameterName != ubuntuAMIParameter {
 				t.Fatalf("region/AMI parameter = %q / %q", factory.region, ssm.parameterName)
 			}
-			if api.securityGroupInput.VpcId == nil || *api.securityGroupInput.VpcId != "vpc-default" || *api.securityGroupInput.GroupName != resourceName(run.ID, "ssh") {
-				t.Fatalf("security group input = %#v", api.securityGroupInput)
-			}
-			if api.ingressInput.GroupId == nil || *api.ingressInput.GroupId != "sg-cloudburst" || len(api.ingressInput.IpPermissions) != 1 {
-				t.Fatalf("SSH ingress input = %#v", api.ingressInput)
-			}
-			permission := api.ingressInput.IpPermissions[0]
-			if *permission.IpProtocol != "tcp" || *permission.FromPort != 22 || *permission.ToPort != 22 || len(permission.IpRanges) != 1 || *permission.IpRanges[0].CidrIp != "0.0.0.0/0" {
-				t.Fatalf("SSH permission = %#v", permission)
+			if api.securityGroupFilters == nil || len(api.securityGroupFilters) != 2 || aws.ToString(api.securityGroupFilters[0].Name) != "vpc-id" || aws.ToString(api.securityGroupFilters[1].Name) != "group-name" {
+				t.Fatalf("Terraform security group filters = %#v", api.securityGroupFilters)
 			}
 			if api.keyInput.KeyName == nil || *api.keyInput.KeyName != resourceName(run.ID, "key") || string(api.keyInput.PublicKeyMaterial) != run.SSHKey {
 				t.Fatalf("key input = %#v", api.keyInput)
@@ -81,8 +74,8 @@ func TestCreateUsesUbuntuARM64AndSelectedAWSProfile(t *testing.T) {
 			if !taggedResources[types.ResourceTypeInstance] || !taggedResources[types.ResourceTypeVolume] {
 				t.Fatalf("instance and volume tags are incomplete: %v", taggedResources)
 			}
-			if !reflect.DeepEqual(tagMap(api.securityGroupInput.TagSpecifications[0].Tags), run.Tags()) || !reflect.DeepEqual(tagMap(api.keyInput.TagSpecifications[0].Tags), run.Tags()) {
-				t.Fatal("security group or key pair is missing run ownership tags")
+			if !reflect.DeepEqual(tagMap(api.keyInput.TagSpecifications[0].Tags), run.Tags()) {
+				t.Fatal("key pair is missing run ownership tags")
 			}
 			if !api.waitedRunning {
 				t.Fatal("Create() did not wait for the instance to run")
@@ -98,8 +91,8 @@ func TestCreateCleansResourcesWhenInstanceWaitFails(t *testing.T) {
 	if _, err := newAdapter(&fakeFactory{clients: clients}).Create(context.Background(), run); !errors.Is(err, api.waitRunningErr) {
 		t.Fatalf("Create() error = %v, want wait error", err)
 	}
-	if api.terminatedID != "i-cloudburst" || !api.waitedTerminated || api.deletedSecurityGroup != "sg-cloudburst" || api.deletedKeyPair != resourceName(run.ID, "key") {
-		t.Fatalf("cleanup: terminated=%q waited=%t group=%q key=%q", api.terminatedID, api.waitedTerminated, api.deletedSecurityGroup, api.deletedKeyPair)
+	if api.terminatedID != "i-cloudburst" || !api.waitedTerminated || api.deletedKeyPair != resourceName(run.ID, "key") {
+		t.Fatalf("cleanup: terminated=%q waited=%t key=%q", api.terminatedID, api.waitedTerminated, api.deletedKeyPair)
 	}
 }
 
@@ -153,45 +146,38 @@ func (f *fakeSSM) GetParameter(_ context.Context, input *ssm.GetParameterInput) 
 }
 
 type fakeEC2 struct {
-	securityGroupInput   *ec2.CreateSecurityGroupInput
-	ingressInput         *ec2.AuthorizeSecurityGroupIngressInput
 	keyInput             *ec2.ImportKeyPairInput
 	launchInput          *ec2.RunInstancesInput
+	securityGroupFilters []types.Filter
 	waitRunningErr       error
 	waitedRunning        bool
 	terminatedID         string
 	waitedTerminated     bool
-	deletedSecurityGroup string
 	deletedKeyPair       string
 	instanceTags         []types.Tag
 	runID                string
 }
 
 func (f *fakeEC2) DescribeVpcs(_ context.Context, input *ec2.DescribeVpcsInput) (*ec2.DescribeVpcsOutput, error) {
-	if len(input.Filters) != 1 || aws.ToString(input.Filters[0].Name) != "is-default" || !reflect.DeepEqual(input.Filters[0].Values, []string{"true"}) {
-		return nil, errors.New("default VPC filter missing")
+	if len(input.Filters) != 1 || aws.ToString(input.Filters[0].Name) != "tag:cloudburst-managed" || !reflect.DeepEqual(input.Filters[0].Values, []string{"true"}) {
+		return nil, errors.New("Cloudburst VPC tag filter missing")
 	}
-	return &ec2.DescribeVpcsOutput{Vpcs: []types.Vpc{{VpcId: aws.String("vpc-default")}}}, nil
+	return &ec2.DescribeVpcsOutput{Vpcs: []types.Vpc{{VpcId: aws.String("vpc-cloudburst")}}}, nil
 }
 
 func (f *fakeEC2) DescribeSubnets(_ context.Context, input *ec2.DescribeSubnetsInput) (*ec2.DescribeSubnetsOutput, error) {
-	if len(input.Filters) != 3 {
-		return nil, errors.New("default subnet filters missing")
+	if len(input.Filters) != 3 || aws.ToString(input.Filters[1].Name) != "tag:cloudburst-managed" {
+		return nil, errors.New("Cloudburst subnet filters missing")
 	}
 	return &ec2.DescribeSubnetsOutput{Subnets: []types.Subnet{
-		{SubnetId: aws.String("subnet-z"), VpcId: aws.String("vpc-default"), AvailabilityZone: aws.String("eu-central-1b")},
-		{SubnetId: aws.String("subnet-a"), VpcId: aws.String("vpc-default"), AvailabilityZone: aws.String("eu-central-1a")},
+		{SubnetId: aws.String("subnet-z"), VpcId: aws.String("vpc-cloudburst"), AvailabilityZone: aws.String("eu-central-1b"), MapPublicIpOnLaunch: aws.Bool(true)},
+		{SubnetId: aws.String("subnet-a"), VpcId: aws.String("vpc-cloudburst"), AvailabilityZone: aws.String("eu-central-1a"), MapPublicIpOnLaunch: aws.Bool(true)},
 	}}, nil
 }
 
-func (f *fakeEC2) CreateSecurityGroup(_ context.Context, input *ec2.CreateSecurityGroupInput) (*ec2.CreateSecurityGroupOutput, error) {
-	f.securityGroupInput = input
-	return &ec2.CreateSecurityGroupOutput{GroupId: aws.String("sg-cloudburst")}, nil
-}
-
-func (f *fakeEC2) AuthorizeSecurityGroupIngress(_ context.Context, input *ec2.AuthorizeSecurityGroupIngressInput) (*ec2.AuthorizeSecurityGroupIngressOutput, error) {
-	f.ingressInput = input
-	return &ec2.AuthorizeSecurityGroupIngressOutput{}, nil
+func (f *fakeEC2) DescribeSecurityGroups(_ context.Context, input *ec2.DescribeSecurityGroupsInput) (*ec2.DescribeSecurityGroupsOutput, error) {
+	f.securityGroupFilters = input.Filters
+	return &ec2.DescribeSecurityGroupsOutput{SecurityGroups: []types.SecurityGroup{{GroupId: aws.String("sg-cloudburst"), VpcId: aws.String("vpc-cloudburst"), GroupName: aws.String("cloudburst-vm")}}}, nil
 }
 
 func (f *fakeEC2) ImportKeyPair(_ context.Context, input *ec2.ImportKeyPairInput) (*ec2.ImportKeyPairOutput, error) {
@@ -230,15 +216,6 @@ func (f *fakeEC2) TerminateInstances(_ context.Context, input *ec2.TerminateInst
 func (f *fakeEC2) WaitInstanceTerminated(context.Context, string) error {
 	f.waitedTerminated = true
 	return nil
-}
-
-func (f *fakeEC2) DescribeSecurityGroups(context.Context, *ec2.DescribeSecurityGroupsInput) (*ec2.DescribeSecurityGroupsOutput, error) {
-	return &ec2.DescribeSecurityGroupsOutput{SecurityGroups: []types.SecurityGroup{{GroupId: aws.String("sg-cloudburst"), Tags: []types.Tag{{Key: aws.String("cloudburst-run-id"), Value: aws.String(f.runID)}}}}}, nil
-}
-
-func (f *fakeEC2) DeleteSecurityGroup(_ context.Context, input *ec2.DeleteSecurityGroupInput) (*ec2.DeleteSecurityGroupOutput, error) {
-	f.deletedSecurityGroup = aws.ToString(input.GroupId)
-	return &ec2.DeleteSecurityGroupOutput{}, nil
 }
 
 func (f *fakeEC2) DescribeKeyPairs(context.Context, *ec2.DescribeKeyPairsInput) (*ec2.DescribeKeyPairsOutput, error) {

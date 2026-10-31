@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"strconv"
 
@@ -13,6 +12,7 @@ import (
 )
 
 const ubuntuImage = "ubuntu-26.04"
+const cloudburstFirewallName = "cloudburst-vm"
 
 type api interface {
 	GetServerType(context.Context, string) (*hcloud.ServerType, error)
@@ -20,9 +20,7 @@ type api interface {
 	GetImage(context.Context, string, hcloud.Architecture) (*hcloud.Image, error)
 	ListSSHKeys(context.Context) ([]*hcloud.SSHKey, error)
 	CreateSSHKey(context.Context, hcloud.SSHKeyCreateOpts) (*hcloud.SSHKey, error)
-	CreateFirewall(context.Context, hcloud.FirewallCreateOpts) (*hcloud.Firewall, error)
 	GetFirewall(context.Context, string) (*hcloud.Firewall, error)
-	DeleteFirewall(context.Context, int64) error
 	CreateServer(context.Context, hcloud.ServerCreateOpts) (*hcloud.Server, error)
 	GetServer(context.Context, int64) (*hcloud.Server, error)
 	DeleteServer(context.Context, int64) error
@@ -72,6 +70,13 @@ func (a *Adapter) Create(ctx context.Context, run provision.Run) (provision.VM, 
 	if image == nil || image.Name != ubuntuImage || image.Type != hcloud.ImageTypeSystem || image.Status != hcloud.ImageStatusAvailable || image.OSFlavor != "ubuntu" || image.OSVersion != "26.04" || image.Architecture != serverType.Architecture {
 		return provision.VM{}, fmt.Errorf("available Ubuntu 26.04 image for %s was not found", serverType.Architecture)
 	}
+	firewall, err := a.api.GetFirewall(ctx, cloudburstFirewallName)
+	if err != nil {
+		return provision.VM{}, fmt.Errorf("find Terraform-managed Hetzner firewall %q: %w", cloudburstFirewallName, err)
+	}
+	if firewall == nil || firewall.ID == 0 || firewall.Labels["project"] != "cloudburst" || firewall.Labels["managed_by"] != "terraform" {
+		return provision.VM{}, errors.New("terraform-managed Cloudburst firewall not found; apply infra/hetzner first")
+	}
 	key, err := a.sshKey(ctx, run)
 	if err != nil {
 		return provision.VM{}, err
@@ -79,16 +84,8 @@ func (a *Adapter) Create(ctx context.Context, run provision.Run) (provision.VM, 
 	if key == nil || key.ID == 0 {
 		return provision.VM{}, errors.New("provider returned an invalid SSH key")
 	}
-	firewallName := "cloudburst-" + run.ID
-	firewall, err := a.api.CreateFirewall(ctx, firewallOptions(firewallName, run.Tags()))
-	if err != nil {
-		return provision.VM{}, errors.Join(fmt.Errorf("create Hetzner SSH firewall: %w", err), cleanupCreated(ctx, a.api, nil, firewall))
-	}
-	if firewall == nil || firewall.ID == 0 {
-		return provision.VM{}, errors.New("provider returned an invalid SSH firewall")
-	}
 	server, err := a.api.CreateServer(ctx, hcloud.ServerCreateOpts{
-		Name:       firewallName,
+		Name:       "cloudburst-" + run.ID,
 		ServerType: serverType,
 		Image:      image,
 		SSHKeys:    []*hcloud.SSHKey{key},
@@ -98,15 +95,15 @@ func (a *Adapter) Create(ctx context.Context, run provision.Run) (provision.VM, 
 		PublicNet:  &hcloud.ServerCreatePublicNet{EnableIPv4: true, EnableIPv6: false},
 	})
 	if err != nil {
-		return provision.VM{}, errors.Join(fmt.Errorf("create Hetzner server: %w", err), cleanupCreated(ctx, a.api, server, firewall))
+		return provision.VM{}, errors.Join(fmt.Errorf("create Hetzner server: %w", err), cleanupCreated(ctx, a.api, server))
 	}
 	if server == nil || server.PublicNet.IPv4.IP == nil || server.PublicNet.IPv4.IP.IsUnspecified() {
-		return provision.VM{}, errors.Join(errors.New("server has no public IPv4 address"), cleanupCreated(ctx, a.api, server, firewall))
+		return provision.VM{}, errors.Join(errors.New("server has no public IPv4 address"), cleanupCreated(ctx, a.api, server))
 	}
 	return provision.VM{ID: strconv.FormatInt(server.ID, 10), RunID: run.ID, Location: run.Location, Address: server.PublicNet.IPv4.IP.String(), SSHUser: "root"}, nil
 }
 
-// Delete removes the server and its run-owned firewall.
+// Delete removes the server while leaving the Terraform-managed firewall in place.
 func (a *Adapter) Delete(ctx context.Context, vm provision.VM) error {
 	if vm.RunID == "" {
 		return errors.New("VM is missing its run ID")
@@ -127,19 +124,6 @@ func (a *Adapter) Delete(ctx context.Context, vm provision.VM) error {
 	}
 	if err := a.api.DeleteServer(ctx, serverID); err != nil {
 		return fmt.Errorf("delete Hetzner server %s: %w", vm.ID, err)
-	}
-	firewall, err := a.api.GetFirewall(ctx, "cloudburst-"+vm.RunID)
-	if err != nil {
-		return fmt.Errorf("find Hetzner firewall for run %s: %w", vm.RunID, err)
-	}
-	if firewall == nil {
-		return nil
-	}
-	if firewall.Labels["cloudburst-run-id"] != vm.RunID {
-		return fmt.Errorf("refusing to delete unowned Hetzner firewall %q", firewall.Name)
-	}
-	if err := a.api.DeleteFirewall(ctx, firewall.ID); err != nil {
-		return fmt.Errorf("delete Hetzner firewall %q: %w", firewall.Name, err)
 	}
 	return nil
 }
@@ -168,34 +152,11 @@ func (a *Adapter) sshKey(ctx context.Context, run provision.Run) (*hcloud.SSHKey
 	return key, nil
 }
 
-func firewallOptions(name string, labels map[string]string) hcloud.FirewallCreateOpts {
-	port := "22"
-	return hcloud.FirewallCreateOpts{
-		Name:   name,
-		Labels: labels,
-		Rules: []hcloud.FirewallRule{{
-			Direction: hcloud.FirewallRuleDirectionIn,
-			Protocol:  hcloud.FirewallRuleProtocolTCP,
-			Port:      &port,
-			SourceIPs: []net.IPNet{
-				{IP: net.IPv4zero, Mask: net.CIDRMask(0, 32)},
-				{IP: net.IPv6zero, Mask: net.CIDRMask(0, 128)},
-			},
-		}},
-	}
-}
-
-func cleanupCreated(ctx context.Context, api api, server *hcloud.Server, firewall *hcloud.Firewall) error {
-	var cleanupErr error
+func cleanupCreated(ctx context.Context, api api, server *hcloud.Server) error {
 	if server != nil {
 		if err := api.DeleteServer(ctx, server.ID); err != nil {
-			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("delete partially created Hetzner server: %w", err))
+			return fmt.Errorf("delete partially created Hetzner server: %w", err)
 		}
 	}
-	if firewall != nil {
-		if err := api.DeleteFirewall(ctx, firewall.ID); err != nil {
-			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("delete partially created Hetzner firewall: %w", err))
-		}
-	}
-	return cleanupErr
+	return nil
 }

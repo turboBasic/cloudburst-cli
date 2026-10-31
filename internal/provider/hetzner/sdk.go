@@ -36,25 +36,9 @@ func (s sdkAPI) CreateSSHKey(ctx context.Context, options hcloud.SSHKeyCreateOpt
 	return resource, err
 }
 
-func (s sdkAPI) CreateFirewall(ctx context.Context, options hcloud.FirewallCreateOpts) (*hcloud.Firewall, error) {
-	result, _, err := s.client.Firewall.Create(ctx, options)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.client.Action.WaitFor(ctx, result.Actions...); err != nil {
-		return result.Firewall, err
-	}
-	return result.Firewall, nil
-}
-
 func (s sdkAPI) GetFirewall(ctx context.Context, name string) (*hcloud.Firewall, error) {
 	firewall, _, err := s.client.Firewall.GetByName(ctx, name)
 	return firewall, err
-}
-
-func (s sdkAPI) DeleteFirewall(ctx context.Context, id int64) error {
-	_, err := s.client.Firewall.Delete(ctx, &hcloud.Firewall{ID: id})
-	return err
 }
 
 func (s sdkAPI) CreateServer(ctx context.Context, options hcloud.ServerCreateOpts) (*hcloud.Server, error) {

@@ -1,0 +1,11 @@
+# Terraform state and local initialization data
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+
+# Local Terraform inputs may contain environment-specific values
+*.tfvars
+!*.tfvars.example

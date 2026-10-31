@@ -31,14 +31,6 @@ func (s ec2SDK) DescribeSubnets(ctx context.Context, input *ec2.DescribeSubnetsI
 	return s.client.DescribeSubnets(ctx, input)
 }
 
-func (s ec2SDK) CreateSecurityGroup(ctx context.Context, input *ec2.CreateSecurityGroupInput) (*ec2.CreateSecurityGroupOutput, error) {
-	return s.client.CreateSecurityGroup(ctx, input)
-}
-
-func (s ec2SDK) AuthorizeSecurityGroupIngress(ctx context.Context, input *ec2.AuthorizeSecurityGroupIngressInput) (*ec2.AuthorizeSecurityGroupIngressOutput, error) {
-	return s.client.AuthorizeSecurityGroupIngress(ctx, input)
-}
-
 func (s ec2SDK) ImportKeyPair(ctx context.Context, input *ec2.ImportKeyPairInput) (*ec2.ImportKeyPairOutput, error) {
 	return s.client.ImportKeyPair(ctx, input)
 }
@@ -65,10 +57,6 @@ func (s ec2SDK) WaitInstanceTerminated(ctx context.Context, instanceID string) e
 
 func (s ec2SDK) DescribeSecurityGroups(ctx context.Context, input *ec2.DescribeSecurityGroupsInput) (*ec2.DescribeSecurityGroupsOutput, error) {
 	return s.client.DescribeSecurityGroups(ctx, input)
-}
-
-func (s ec2SDK) DeleteSecurityGroup(ctx context.Context, input *ec2.DeleteSecurityGroupInput) (*ec2.DeleteSecurityGroupOutput, error) {
-	return s.client.DeleteSecurityGroup(ctx, input)
 }
 
 func (s ec2SDK) DescribeKeyPairs(ctx context.Context, input *ec2.DescribeKeyPairsInput) (*ec2.DescribeKeyPairsOutput, error) {

@@ -20,8 +20,6 @@ const ubuntuAMIParameter = "/aws/service/canonical/ubuntu/server/26.04/stable/cu
 type ec2API interface {
 	DescribeVpcs(context.Context, *ec2.DescribeVpcsInput) (*ec2.DescribeVpcsOutput, error)
 	DescribeSubnets(context.Context, *ec2.DescribeSubnetsInput) (*ec2.DescribeSubnetsOutput, error)
-	CreateSecurityGroup(context.Context, *ec2.CreateSecurityGroupInput) (*ec2.CreateSecurityGroupOutput, error)
-	AuthorizeSecurityGroupIngress(context.Context, *ec2.AuthorizeSecurityGroupIngressInput) (*ec2.AuthorizeSecurityGroupIngressOutput, error)
 	ImportKeyPair(context.Context, *ec2.ImportKeyPairInput) (*ec2.ImportKeyPairOutput, error)
 	RunInstances(context.Context, *ec2.RunInstancesInput) (*ec2.RunInstancesOutput, error)
 	DescribeInstances(context.Context, *ec2.DescribeInstancesInput) (*ec2.DescribeInstancesOutput, error)
@@ -29,7 +27,6 @@ type ec2API interface {
 	TerminateInstances(context.Context, *ec2.TerminateInstancesInput) (*ec2.TerminateInstancesOutput, error)
 	WaitInstanceTerminated(context.Context, string) error
 	DescribeSecurityGroups(context.Context, *ec2.DescribeSecurityGroupsInput) (*ec2.DescribeSecurityGroupsOutput, error)
-	DeleteSecurityGroup(context.Context, *ec2.DeleteSecurityGroupInput) (*ec2.DeleteSecurityGroupOutput, error)
 	DescribeKeyPairs(context.Context, *ec2.DescribeKeyPairsInput) (*ec2.DescribeKeyPairsOutput, error)
 	DeleteKeyPair(context.Context, *ec2.DeleteKeyPairInput) (*ec2.DeleteKeyPairOutput, error)
 }
@@ -83,68 +80,41 @@ func (a *Adapter) Create(ctx context.Context, run provision.Run) (provision.VM, 
 	if parameter == nil || parameter.Parameter == nil || parameter.Parameter.Value == nil || !strings.HasPrefix(*parameter.Parameter.Value, "ami-") {
 		return provision.VM{}, errors.New("AWS returned an invalid Ubuntu AMI ID")
 	}
-	vpcID, subnetID, err := defaultNetwork(ctx, clients.ec2)
+	subnetID, securityGroupID, err := cloudburstNetwork(ctx, clients.ec2)
 	if err != nil {
 		return provision.VM{}, err
 	}
-	securityGroupName := resourceName(run.ID, "ssh")
 	keyName := resourceName(run.ID, "key")
-	securityGroup, err := clients.ec2.CreateSecurityGroup(ctx, &ec2.CreateSecurityGroupInput{
-		GroupName:         aws.String(securityGroupName),
-		Description:       aws.String("Cloudburst SSH access for run " + run.ID),
-		VpcId:             aws.String(vpcID),
-		TagSpecifications: []types.TagSpecification{tagSpec(types.ResourceTypeSecurityGroup, run.Tags())},
-	})
-	if err != nil {
-		return provision.VM{}, fmt.Errorf("create AWS SSH security group: %w", err)
-	}
-	if securityGroup == nil || securityGroup.GroupId == nil {
-		return provision.VM{}, errors.Join(errors.New("AWS did not return a security group ID"), deleteSecurityGroup(ctx, clients.ec2, "", securityGroupName))
-	}
-	securityGroupID := *securityGroup.GroupId
-	_, err = clients.ec2.AuthorizeSecurityGroupIngress(ctx, &ec2.AuthorizeSecurityGroupIngressInput{
-		GroupId: aws.String(securityGroupID),
-		IpPermissions: []types.IpPermission{{
-			IpProtocol: aws.String("tcp"),
-			FromPort:   aws.Int32(22),
-			ToPort:     aws.Int32(22),
-			IpRanges:   []types.IpRange{{CidrIp: aws.String("0.0.0.0/0")}},
-		}},
-		TagSpecifications: []types.TagSpecification{tagSpec(types.ResourceTypeSecurityGroupRule, run.Tags())},
-	})
-	if err != nil {
-		return provision.VM{}, errors.Join(fmt.Errorf("allow inbound SSH: %w", err), deleteSecurityGroup(ctx, clients.ec2, securityGroupID, securityGroupName))
-	}
 	_, err = clients.ec2.ImportKeyPair(ctx, &ec2.ImportKeyPairInput{
 		KeyName:           aws.String(keyName),
 		PublicKeyMaterial: []byte(run.SSHKey),
 		TagSpecifications: []types.TagSpecification{tagSpec(types.ResourceTypeKeyPair, run.Tags())},
 	})
 	if err != nil {
-		return provision.VM{}, errors.Join(fmt.Errorf("import caller's AWS public SSH key: %w", err), deleteSecurityGroup(ctx, clients.ec2, securityGroupID, securityGroupName))
+		return provision.VM{}, fmt.Errorf("import caller's AWS public SSH key: %w", err)
 	}
 	launch, err := clients.ec2.RunInstances(ctx, launchOptions(run, *parameter.Parameter.Value, subnetID, securityGroupID, keyName))
 	if err != nil {
-		return provision.VM{}, errors.Join(fmt.Errorf("launch AWS instance: %w", err), cleanupCreated(ctx, clients.ec2, "", securityGroupID, securityGroupName, keyName))
+		return provision.VM{}, errors.Join(fmt.Errorf("launch AWS instance: %w", err), cleanupCreated(ctx, clients.ec2, "", keyName))
 	}
 	if launch == nil || len(launch.Instances) != 1 || launch.Instances[0].InstanceId == nil {
-		return provision.VM{}, errors.Join(errors.New("AWS did not return the launched instance ID"), cleanupCreated(ctx, clients.ec2, "", securityGroupID, securityGroupName, keyName))
+		return provision.VM{}, errors.Join(errors.New("AWS did not return the launched instance ID"), cleanupCreated(ctx, clients.ec2, "", keyName))
 	}
 	instanceID := *launch.Instances[0].InstanceId
 	if err := clients.ec2.WaitInstanceRunning(ctx, instanceID); err != nil {
-		return provision.VM{}, errors.Join(fmt.Errorf("wait for AWS instance %s to run: %w", instanceID, err), cleanupCreated(ctx, clients.ec2, instanceID, securityGroupID, securityGroupName, keyName))
+		return provision.VM{}, errors.Join(fmt.Errorf("wait for AWS instance %s to run: %w", instanceID, err), cleanupCreated(ctx, clients.ec2, instanceID, keyName))
 	}
 	instance, err := getInstance(ctx, clients.ec2, instanceID)
 	if err != nil {
-		return provision.VM{}, errors.Join(fmt.Errorf("get AWS instance %s: %w", instanceID, err), cleanupCreated(ctx, clients.ec2, instanceID, securityGroupID, securityGroupName, keyName))
+		return provision.VM{}, errors.Join(fmt.Errorf("get AWS instance %s: %w", instanceID, err), cleanupCreated(ctx, clients.ec2, instanceID, keyName))
 	}
 	if instance.PublicIpAddress == nil || net.ParseIP(*instance.PublicIpAddress) == nil {
-		return provision.VM{}, errors.Join(errors.New("AWS instance has no public IPv4 address"), cleanupCreated(ctx, clients.ec2, instanceID, securityGroupID, securityGroupName, keyName))
+		return provision.VM{}, errors.Join(errors.New("AWS instance has no public IPv4 address"), cleanupCreated(ctx, clients.ec2, instanceID, keyName))
 	}
 	return provision.VM{ID: instanceID, RunID: run.ID, Location: run.Location, Address: *instance.PublicIpAddress, SSHUser: "ubuntu"}, nil
 }
 
-// Delete terminates an AWS instance and deletes its run-owned security group and key pair.
+// Delete terminates an AWS instance and deletes its run-owned key pair.
 func (a *Adapter) Delete(ctx context.Context, vm provision.VM) error {
 	if vm.RunID == "" || vm.Location == "" || vm.ID == "" {
 		return errors.New("AWS VM is missing its run ID, region, or instance ID")
@@ -168,41 +138,48 @@ func (a *Adapter) Delete(ctx context.Context, vm provision.VM) error {
 			return fmt.Errorf("wait for AWS instance %s to terminate: %w", vm.ID, err)
 		}
 	}
-	var cleanupErr error
-	cleanupErr = errors.Join(cleanupErr, deleteOwnedSecurityGroup(ctx, clients.ec2, vm.RunID))
-	cleanupErr = errors.Join(cleanupErr, deleteOwnedKeyPair(ctx, clients.ec2, vm.RunID))
-	return cleanupErr
+	return deleteOwnedKeyPair(ctx, clients.ec2, vm.RunID)
 }
 
-func defaultNetwork(ctx context.Context, client ec2API) (string, string, error) {
-	vpcs, err := client.DescribeVpcs(ctx, &ec2.DescribeVpcsInput{Filters: []types.Filter{{Name: aws.String("is-default"), Values: []string{"true"}}}})
+func cloudburstNetwork(ctx context.Context, client ec2API) (string, string, error) {
+	vpcs, err := client.DescribeVpcs(ctx, &ec2.DescribeVpcsInput{Filters: []types.Filter{{Name: aws.String("tag:cloudburst-managed"), Values: []string{"true"}}}})
 	if err != nil {
-		return "", "", fmt.Errorf("find AWS default VPC: %w", err)
+		return "", "", fmt.Errorf("find Terraform-managed Cloudburst VPC: %w", err)
 	}
-	if vpcs == nil || len(vpcs.Vpcs) == 0 || vpcs.Vpcs[0].VpcId == nil {
-		return "", "", errors.New("AWS region has no default VPC; create one before provisioning")
+	if vpcs == nil || len(vpcs.Vpcs) != 1 || vpcs.Vpcs[0].VpcId == nil {
+		return "", "", errors.New("expected one Terraform-managed Cloudburst VPC; apply infra/aws first")
 	}
 	vpcID := *vpcs.Vpcs[0].VpcId
 	subnets, err := client.DescribeSubnets(ctx, &ec2.DescribeSubnetsInput{Filters: []types.Filter{
 		{Name: aws.String("vpc-id"), Values: []string{vpcID}},
-		{Name: aws.String("default-for-az"), Values: []string{"true"}},
+		{Name: aws.String("tag:cloudburst-managed"), Values: []string{"true"}},
 		{Name: aws.String("state"), Values: []string{"available"}},
 	}})
 	if err != nil {
-		return "", "", fmt.Errorf("find AWS default subnet: %w", err)
+		return "", "", fmt.Errorf("find Cloudburst public subnets: %w", err)
 	}
 	if subnets == nil || len(subnets.Subnets) == 0 {
-		return "", "", errors.New("AWS default VPC has no available default subnet")
+		return "", "", errors.New("cloudburst VPC has no available public subnet; apply infra/aws first")
 	}
 	sort.Slice(subnets.Subnets, func(i, j int) bool {
 		return aws.ToString(subnets.Subnets[i].AvailabilityZone) < aws.ToString(subnets.Subnets[j].AvailabilityZone)
 	})
 	for _, subnet := range subnets.Subnets {
-		if subnet.SubnetId != nil && subnet.VpcId != nil && *subnet.VpcId == vpcID {
-			return vpcID, *subnet.SubnetId, nil
+		if subnet.SubnetId != nil && subnet.VpcId != nil && *subnet.VpcId == vpcID && subnet.MapPublicIpOnLaunch != nil && *subnet.MapPublicIpOnLaunch {
+			groups, err := client.DescribeSecurityGroups(ctx, &ec2.DescribeSecurityGroupsInput{Filters: []types.Filter{
+				{Name: aws.String("vpc-id"), Values: []string{vpcID}},
+				{Name: aws.String("group-name"), Values: []string{"cloudburst-vm"}},
+			}})
+			if err != nil {
+				return "", "", fmt.Errorf("find Cloudburst VM security group: %w", err)
+			}
+			if groups == nil || len(groups.SecurityGroups) != 1 || groups.SecurityGroups[0].GroupId == nil {
+				return "", "", errors.New("expected one Terraform-managed Cloudburst security group; apply infra/aws first")
+			}
+			return *subnet.SubnetId, *groups.SecurityGroups[0].GroupId, nil
 		}
 	}
-	return "", "", errors.New("AWS default VPC has no valid default subnet")
+	return "", "", errors.New("cloudburst VPC has no public subnet with public IPv4 assignment enabled")
 }
 
 func launchOptions(run provision.Run, imageID, subnetID, securityGroupID, keyName string) *ec2.RunInstancesInput {
@@ -270,7 +247,7 @@ func getInstance(ctx context.Context, client ec2API, id string) (*types.Instance
 	return nil, fmt.Errorf("instance %s was not found", id)
 }
 
-func cleanupCreated(ctx context.Context, client ec2API, instanceID, securityGroupID, securityGroupName, keyName string) error {
+func cleanupCreated(ctx context.Context, client ec2API, instanceID, keyName string) error {
 	if instanceID != "" {
 		if _, err := client.TerminateInstances(ctx, &ec2.TerminateInstancesInput{InstanceIds: []string{instanceID}}); err != nil {
 			return errors.Join(fmt.Errorf("terminate partially created AWS instance: %w", err), deleteKeyPair(ctx, client, keyName))
@@ -279,21 +256,7 @@ func cleanupCreated(ctx context.Context, client ec2API, instanceID, securityGrou
 			return errors.Join(fmt.Errorf("wait for partially created AWS instance to terminate: %w", err), deleteKeyPair(ctx, client, keyName))
 		}
 	}
-	var cleanupErr error
-	cleanupErr = errors.Join(cleanupErr, deleteSecurityGroup(ctx, client, securityGroupID, securityGroupName))
-	cleanupErr = errors.Join(cleanupErr, deleteKeyPair(ctx, client, keyName))
-	return cleanupErr
-}
-
-func deleteSecurityGroup(ctx context.Context, client ec2API, id, name string) error {
-	if id == "" {
-		return nil
-	}
-	_, err := client.DeleteSecurityGroup(ctx, &ec2.DeleteSecurityGroupInput{GroupId: aws.String(id)})
-	if err != nil {
-		return fmt.Errorf("delete AWS security group %q: %w", name, err)
-	}
-	return nil
+	return deleteKeyPair(ctx, client, keyName)
 }
 
 func deleteKeyPair(ctx context.Context, client ec2API, name string) error {
@@ -303,29 +266,6 @@ func deleteKeyPair(ctx context.Context, client ec2API, name string) error {
 	_, err := client.DeleteKeyPair(ctx, &ec2.DeleteKeyPairInput{KeyName: aws.String(name)})
 	if err != nil {
 		return fmt.Errorf("delete AWS key pair %q: %w", name, err)
-	}
-	return nil
-}
-
-func deleteOwnedSecurityGroup(ctx context.Context, client ec2API, runID string) error {
-	name := resourceName(runID, "ssh")
-	result, err := client.DescribeSecurityGroups(ctx, &ec2.DescribeSecurityGroupsInput{Filters: []types.Filter{{Name: aws.String("group-name"), Values: []string{name}}}})
-	if err != nil {
-		return fmt.Errorf("find AWS security group %q: %w", name, err)
-	}
-	if result == nil {
-		return errors.New("AWS returned an empty security group result")
-	}
-	for _, group := range result.SecurityGroups {
-		if tagValue(group.Tags, "cloudburst-run-id") != runID {
-			return fmt.Errorf("refusing to delete unowned AWS security group %q", name)
-		}
-		if group.GroupId == nil {
-			return fmt.Errorf("AWS security group %q is missing its ID", name)
-		}
-		if _, err := client.DeleteSecurityGroup(ctx, &ec2.DeleteSecurityGroupInput{GroupId: group.GroupId}); err != nil {
-			return fmt.Errorf("delete AWS security group %q: %w", name, err)
-		}
 	}
 	return nil
 }
