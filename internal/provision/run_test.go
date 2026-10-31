@@ -34,6 +34,20 @@ func TestNewRunProfiles(t *testing.T) {
 	}
 }
 
+func TestNewRunIDsAreUnique(t *testing.T) {
+	first, err := NewRun(AWS, AWSSpot, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewRun(AWS, AWSSpot, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == second.ID {
+		t.Fatalf("generated duplicate run ID %q", first.ID)
+	}
+}
+
 func TestNewRunLocationOverride(t *testing.T) {
 	run, err := NewRun(AWS, AWSSpot, "us-east-1")
 	if err != nil {

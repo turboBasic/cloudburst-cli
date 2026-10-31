@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"flag"
 	"fmt"
@@ -87,7 +88,13 @@ func validProject(project string) bool {
 		return false
 	}
 	for _, part := range parts {
-		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "\\:#?[]") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+		for _, r := range part {
+			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' {
+				continue
+			}
 			return false
 		}
 	}
@@ -95,7 +102,7 @@ func validProject(project string) bool {
 }
 
 func validBranch(branch string) bool {
-	if branch == "" || strings.HasPrefix(branch, "/") || strings.HasSuffix(branch, "/") || strings.HasSuffix(branch, ".") || strings.Contains(branch, "..") || strings.Contains(branch, "@{") || strings.ContainsAny(branch, " ~^:?*[\\") {
+	if branch == "" || branch == "@" || strings.HasPrefix(branch, "/") || strings.HasSuffix(branch, "/") || strings.HasSuffix(branch, ".") || strings.Contains(branch, "..") || strings.Contains(branch, "@{") || strings.ContainsAny(branch, " ~^:?*[]\\") {
 		return false
 	}
 	for _, part := range strings.Split(branch, "/") {
@@ -119,8 +126,16 @@ func validPublicKey(key string) error {
 	if !strings.HasPrefix(fields[0], "ssh-") && !strings.HasPrefix(fields[0], "ecdsa-") {
 		return errors.New("unsupported key type")
 	}
-	if _, err := base64.StdEncoding.DecodeString(fields[1]); err != nil {
+	blob, err := base64.StdEncoding.DecodeString(fields[1])
+	if err != nil {
 		return fmt.Errorf("decode key data: %w", err)
+	}
+	if len(blob) < 4 {
+		return errors.New("key data is too short")
+	}
+	typeLength := int(binary.BigEndian.Uint32(blob[:4]))
+	if typeLength == 0 || typeLength > len(blob)-4 || string(blob[4:4+typeLength]) != fields[0] {
+		return errors.New("key data does not match its key type")
 	}
 	return nil
 }
