@@ -103,7 +103,7 @@ func (a *Adapter) Create(ctx context.Context, run provision.Run) (provision.VM, 
 	if server == nil || server.PublicNet.IPv4.IP == nil || server.PublicNet.IPv4.IP.IsUnspecified() {
 		return provision.VM{}, errors.Join(errors.New("server has no public IPv4 address"), cleanupCreated(ctx, a.api, server, firewall))
 	}
-	return provision.VM{ID: strconv.FormatInt(server.ID, 10), RunID: run.ID, Address: server.PublicNet.IPv4.IP.String(), SSHUser: "root"}, nil
+	return provision.VM{ID: strconv.FormatInt(server.ID, 10), RunID: run.ID, Location: run.Location, Address: server.PublicNet.IPv4.IP.String(), SSHUser: "root"}, nil
 }
 
 // Delete removes the server and its run-owned firewall.

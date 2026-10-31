@@ -77,10 +77,11 @@ func (r Run) Tags() map[string]string {
 }
 
 type VM struct {
-	ID      string
-	RunID   string
-	Address string
-	SSHUser string
+	ID       string
+	RunID    string
+	Location string
+	Address  string
+	SSHUser  string
 }
 
 type ProviderClient interface {
