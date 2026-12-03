@@ -21,7 +21,7 @@ repos:
     hooks:
       - id: cspell
         name: cspell
-        entry: cspell-cli
+        entry: cspell
         language: system
         types: [text]
         stages: [pre-commit]

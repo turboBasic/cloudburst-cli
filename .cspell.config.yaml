@@ -24,6 +24,7 @@ dictionaries:
 ignorePaths:
   - .git/**
   - .cspell/**
+  - .tbga/** # cspell:ignore tbga
   - "**/go.mod"
   - "**/go.sum"
   - .env
