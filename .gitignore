@@ -20,6 +20,14 @@ coverage.out
 
 # Mise local state
 .mise/
+!.mise/
+.mise/*
+!.mise/locks/
+.mise/locks/*
+!.mise/locks/npm-cspell/
+!.mise/locks/npm-cspell/**
+!.mise/locks/npm-markdownlint-cli2/
+!.mise/locks/npm-markdownlint-cli2/**
 
 # Temporary files
 tmp/

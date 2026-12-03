@@ -2,21 +2,49 @@ package aws
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
+	aws "github.com/aws/aws-sdk-go-v2/aws/middleware"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
+	"github.com/aws/smithy-go/middleware"
 )
 
-type sdkFactory struct{}
+type sdkFactory struct {
+	logger *slog.Logger
+}
 
-func (sdkFactory) Load(ctx context.Context, region string) (clients, error) {
-	config, err := config.LoadDefaultConfig(ctx, config.WithRegion(region))
+func (f sdkFactory) Load(ctx context.Context, region string) (clients, error) {
+	cfg, err := config.LoadDefaultConfig(ctx,
+		config.WithRegion(region),
+		config.WithAPIOptions([]func(*middleware.Stack) error{func(stack *middleware.Stack) error {
+			return stack.Finalize.Insert(apiCallLogger(f), "Retry", middleware.After)
+		}}),
+	)
 	if err != nil {
 		return clients{}, err
 	}
-	return clients{ec2: ec2SDK{client: ec2.NewFromConfig(config)}, ssm: ssmSDK{client: ssm.NewFromConfig(config)}}, nil
+	return clients{ec2: ec2SDK{client: ec2.NewFromConfig(cfg)}, ssm: ssmSDK{client: ssm.NewFromConfig(cfg)}}, nil
+}
+
+type apiCallLogger struct {
+	logger *slog.Logger
+}
+
+func (apiCallLogger) ID() string { return "CloudburstAPICallLogger" }
+
+func (m apiCallLogger) HandleFinalize(ctx context.Context, input middleware.FinalizeInput, next middleware.FinalizeHandler) (middleware.FinalizeOutput, middleware.Metadata, error) {
+	started := time.Now()
+	output, metadata, err := next.HandleFinalize(ctx, input)
+	m.logger.DebugContext(ctx, "AWS API call",
+		"service", aws.GetServiceID(ctx),
+		"operation", aws.GetOperationName(ctx),
+		"duration", time.Since(started),
+		"succeeded", err == nil,
+	)
+	return output, metadata, err
 }
 
 type ec2SDK struct {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -84,6 +85,13 @@ func (s Service) ProvisionRun(ctx context.Context, request RunRequest) (RunResul
 	}
 	if !privateKey.Mode().IsRegular() {
 		return RunResult{}, errors.New("private SSH key path must be a regular file")
+	}
+	keyOutput, err := exec.CommandContext(ctx, "ssh-keygen", "-y", "-P", "", "-f", privateKeyPath).CombinedOutput()
+	if err != nil {
+		if details := strings.TrimSpace(string(keyOutput)); details != "" {
+			return RunResult{}, fmt.Errorf("validate SSH private key without a passphrase: %s", details)
+		}
+		return RunResult{}, fmt.Errorf("validate SSH private key without a passphrase: %w", err)
 	}
 	if s.ProviderFactory == nil {
 		return RunResult{}, errors.New("provider factory is not configured")

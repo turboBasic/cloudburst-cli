@@ -10,6 +10,7 @@ hetznercloud
 gomod
 Hetzner
 jactionlint
+keygen
 Mise
 prek
 Pulumi

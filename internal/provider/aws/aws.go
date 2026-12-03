@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"sort"
 	"strings"
@@ -50,8 +51,8 @@ type Adapter struct {
 }
 
 // New creates an AWS adapter that uses the AWS SDK default credential chain.
-func New() *Adapter {
-	return &Adapter{factory: sdkFactory{}}
+func New(logger *slog.Logger) *Adapter {
+	return &Adapter{factory: sdkFactory{logger: logger}}
 }
 
 func newAdapter(factory factory) *Adapter {
@@ -60,10 +61,22 @@ func newAdapter(factory factory) *Adapter {
 
 // Create launches the selected AWS profile in the selected region.
 func (a *Adapter) Create(ctx context.Context, run provision.Run) (provision.VM, error) {
-	if run.Provider != provision.AWS || run.Size != "m9g.4xlarge" || (run.Profile != provision.AWSSpot && run.Profile != provision.AWSOnDemand) {
+	var size string
+	var market provision.Market
+	switch run.Profile {
+	case provision.AWSSpot:
+		size, market = "m9g.4xlarge", provision.Spot
+	case provision.AWSSpotSmall:
+		size, market = "t4g.small", provision.Spot
+	case provision.AWSOnDemand:
+		size, market = "m9g.4xlarge", provision.OnDemand
+	default:
 		return provision.VM{}, fmt.Errorf("unsupported AWS run profile %q", run.Profile)
 	}
-	if run.Profile == provision.AWSSpot && run.Market != provision.Spot || run.Profile == provision.AWSOnDemand && run.Market != provision.OnDemand {
+	if run.Provider != provision.AWS || run.Size != size {
+		return provision.VM{}, fmt.Errorf("unsupported AWS run profile %q", run.Profile)
+	}
+	if run.Market != market {
 		return provision.VM{}, fmt.Errorf("market option does not match AWS profile %q", run.Profile)
 	}
 	if run.SSHKey == "" {

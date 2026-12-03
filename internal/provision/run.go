@@ -17,6 +17,7 @@ type Profile string
 
 const (
 	AWSSpot      Profile = "aws-spot"
+	AWSSpotSmall Profile = "aws-spot-small"
 	AWSOnDemand  Profile = "aws-on-demand"
 	HetznerCPX62 Profile = "hetzner-cpx62"
 )
@@ -46,6 +47,7 @@ func NewRun(provider Provider, profile Profile, location string) (Run, error) {
 		location string
 	}{
 		AWSSpot:      {AWS, "m9g.4xlarge", Spot, "eu-central-1"},
+		AWSSpotSmall: {AWS, "t4g.small", Spot, "eu-central-1"},
 		AWSOnDemand:  {AWS, "m9g.4xlarge", OnDemand, "eu-central-1"},
 		HetznerCPX62: {Hetzner, "CPX62", "", "fsn1"},
 	}

@@ -2,7 +2,7 @@
 
 AWS and Hetzner use separate Terraform roots and state. AWS creates a dedicated public VPC, subnets, and security group for ephemeral VMs. Hetzner has no VPC prerequisite, so its root manages the shared SSH firewall. The Cloudburst adapters find these resources by their stable Cloudburst names and tags. Per-run VMs, SSH keys, and run ownership remain Cloudburst-managed.
 
-Copy each provider's `.env.example` to `.env` and replace the sample SSH CIDR with the CIDR ranges allowed to connect to SSH, preferably your public IP with `/32`. AWS uses the AWS CLI profile chain. Replace the Hetzner `HCLOUD_TOKEN` reference with the 1Password secret reference for your token; `just` runs Terraform through `op run` so the token is available only to that process. The AWS and Hetzner `.env` files are gitignored.
+Copy each provider's `.env.example` to `.env`. `TF_VAR_ssh_ingress_cidrs` controls which IPv4 sources can connect to SSH: `0.0.0.0/0` allows any IPv4 source, while your current public IP with `/32` restricts access to that address. SSH key authentication is still required. AWS uses the AWS CLI profile chain. Replace the Hetzner `HCLOUD_TOKEN` reference with the 1Password secret reference for your token; `just` runs Terraform through `op run` so the token is available only to that process. The AWS and Hetzner `.env` files are gitignored.
 
 Initialize and review each stack separately:
 

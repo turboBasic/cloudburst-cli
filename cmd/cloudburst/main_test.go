@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +21,7 @@ func TestRunCommandPrintsEndpointAfterSSHReadiness(t *testing.T) {
 		ProviderFactory: func(provision.Provider) (provision.ProviderClient, error) { return provider, nil },
 		SSHChecker:      checker,
 	}
-	command := newRootCommand(service)
+	command := newRootCommand(func(*slog.Logger) app.Service { return service })
 	output := &bytes.Buffer{}
 	command.SetOut(output)
 	command.SetArgs(validRunArgs(keyPath))
@@ -35,7 +36,7 @@ func TestRunCommandPrintsEndpointAfterSSHReadiness(t *testing.T) {
 func TestRunCommandRejectsInvalidInput(t *testing.T) {
 	keyPath := writeKey(t)
 	args := append(validRunArgs(keyPath), "--project", "bad/project?", "run")
-	command := newRootCommand(app.Service{})
+	command := newRootCommand(func(*slog.Logger) app.Service { return app.Service{} })
 	command.SetArgs(args)
 	if err := command.Execute(); err == nil {
 		t.Fatal("command accepted an invalid project")

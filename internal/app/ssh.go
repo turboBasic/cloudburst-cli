@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/turboBasic/cloudburst-cli/internal/provision"
@@ -29,6 +30,7 @@ func (CommandSSHChecker) WaitSSH(ctx context.Context, vm provision.VM, privateKe
 	defer func() { _ = os.Remove(knownHostsPath) }()
 	deadline, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	var lastError string
 	for {
 		command := exec.CommandContext(deadline, "ssh",
 			"-i", privateKeyPath,
@@ -39,17 +41,22 @@ func (CommandSSHChecker) WaitSSH(ctx context.Context, vm provision.VM, privateKe
 			vm.SSHUser+"@"+vm.Address,
 			"true",
 		)
-		if err := command.Run(); err == nil {
+		output, err := command.CombinedOutput()
+		if err == nil {
 			return nil
 		}
+		lastError = strings.TrimSpace(string(output))
+		if lastError == "" {
+			lastError = err.Error()
+		}
 		if deadline.Err() != nil {
-			return fmt.Errorf("SSH to %s@%s did not become ready: %w", vm.SSHUser, vm.Address, deadline.Err())
+			return fmt.Errorf("SSH to %s@%s did not become ready: %w (last attempt: %s)", vm.SSHUser, vm.Address, deadline.Err(), lastError)
 		}
 		timer := time.NewTimer(2 * time.Second)
 		select {
 		case <-deadline.Done():
 			timer.Stop()
-			return fmt.Errorf("SSH to %s@%s did not become ready: %w", vm.SSHUser, vm.Address, deadline.Err())
+			return fmt.Errorf("SSH to %s@%s did not become ready: %w (last attempt: %s)", vm.SSHUser, vm.Address, deadline.Err(), lastError)
 		case <-timer.C:
 		}
 	}

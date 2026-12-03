@@ -45,7 +45,7 @@ infra-hetzner-apply: infra-hetzner-init
 
 [private]
 [arg("provider", pattern="^(aws|hetzner)$")]
-[arg("profile", pattern="^(aws-spot|aws-on-demand|hetzner-cpx62)$")]
+[arg("profile", pattern="^(aws-spot|aws-spot-small|aws-on-demand|hetzner-cpx62)$")]
 [arg("log_level", pattern="^(info|debug)$")]
 _vm provider profile project branch ssh_key log_level="debug" location="":
     {{op}} run --env-file=infra/{{provider}}/.env -- go run ./cmd/cloudburst run --provider {{provider}} --profile {{profile}} --project {{project}} --branch {{branch}} --ssh-key {{ssh_key}} --log-level {{log_level}} {{ if location == "" { "" } else { "--location " + location } }}
@@ -55,6 +55,9 @@ vm-aws-spot project branch ssh_key location="" log_level="debug":
     just _vm aws aws-spot {{project}} {{branch}} {{ssh_key}} {{log_level}} {{ if location == "" { "" } else { location } }}
 
 [arg("log_level", pattern="^(info|debug)$")]
+vm-aws-spot-small project branch ssh_key location="" log_level="debug":
+    just _vm aws aws-spot-small {{project}} {{branch}} {{ssh_key}} {{log_level}} {{ if location == "" { "" } else { location } }}
+
 vm-aws-on-demand project branch ssh_key location="" log_level="debug":
     just _vm aws aws-on-demand {{project}} {{branch}} {{ssh_key}} {{log_level}} {{ if location == "" { "" } else { location } }}
 
