@@ -2,5 +2,5 @@
   "config": {
     "MD013": false
   },
-  "globs": ["**/*.md"]
+  "globs": ["**/*.md", "!**/.terraform/**/*.md"]
 }
